@@ -1,0 +1,18 @@
+import { classNames } from "../utils";
+
+const STYLES = {
+  Paid: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  Partial: "border-amber-200 bg-amber-50 text-amber-700",
+  Pending: "border-slate-200 bg-slate-50 text-slate-600",
+  Occupied: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  Vacant: "border-slate-200 bg-slate-50 text-slate-500",
+};
+
+export default function StatusPill({ status, children, className = "" }) {
+  return (
+    <span className={classNames("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold", STYLES[status] || STYLES.Pending, className)}>
+      {status === "Paid" && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
+      {children || status}
+    </span>
+  );
+}
