@@ -7,6 +7,10 @@ from decimal import Decimal
 from email.message import EmailMessage
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
+import json
+import urllib.error
+import urllib.request
+
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -221,10 +225,44 @@ def _next_month(year: int, month: int) -> tuple[int, int]:
 
 
 def send_email(recipient: str, subject: str, body: str, html_body: str | None = None) -> bool:
+    brevo_api_key = os.getenv("BREVO_API_KEY", "").strip().strip('"').strip("'")
+    sender_email = (
+        os.getenv("BREVO_SENDER_EMAIL", "").strip().strip('"').strip("'")
+        or os.getenv("SMTP_EMAIL", "").strip().strip('"').strip("'")
+    )
+    sender_name = os.getenv("BREVO_SENDER_NAME", "RntMange").strip() or "RntMange"
+
+    if brevo_api_key and sender_email:
+        payload: dict[str, object] = {
+            "sender": {"name": sender_name, "email": sender_email},
+            "to": [{"email": recipient}],
+            "subject": subject,
+            "textContent": body,
+        }
+        if html_body:
+            payload["htmlContent"] = html_body
+
+        req = urllib.request.Request(
+            "https://api.brevo.com/v3/smtp/email",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "accept": "application/json",
+                "api-key": brevo_api_key,
+                "content-type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                return 200 <= response.status < 300
+        except urllib.error.HTTPError as exc:
+            error_detail = exc.read().decode("utf-8", errors="ignore")
+            raise RuntimeError(f"Brevo API error {exc.code}: {error_detail}") from exc
+
     smtp_email = os.getenv("SMTP_EMAIL", "").strip().strip('"').strip("'")
     smtp_password = "".join(os.getenv("SMTP_APP_PASSWORD", "").strip('"').strip("'").split())
     if not smtp_email or not smtp_password:
-        logger.info("SMTP is not configured; reminder preview was not delivered")
+        logger.info("Email delivery is not configured; reminder preview was not delivered")
         return False
 
     message = EmailMessage()
@@ -338,7 +376,7 @@ def _send_owner_quick_links(
             owner_body,
             html_body=owner_html,
         )
-    except (OSError, smtplib.SMTPException):
+    except (OSError,RuntimeError, smtplib.SMTPException):
         logger.exception("Owner quick-link email failed for unit %s", unit.id)
 
 
@@ -369,7 +407,7 @@ def _record_and_send(
                 body,
                 html_body=html_body,
             )
-        except (OSError, smtplib.SMTPException):
+        except (OSError,RuntimeError, smtplib.SMTPException):
             logger.exception(
                 "Email reminder failed for unit %s, billing month %s",
                 unit.id,
@@ -445,7 +483,7 @@ def send_payment_receipt(db: Session, unit: PropertyUnit, rent_log: RentLog) -> 
             body,
             html_body=rich_html,
         )
-    except (OSError, smtplib.SMTPException):
+    except (OSError,RuntimeError, smtplib.SMTPException):
         logger.exception("Payment receipt email failed for rent log %s", rent_log.id)
         delivery_status = DELIVERY_FAILED
     else:
