@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from database import Base
 from main import (
+    create_rent_log,
     kpi_summary,
     reminder_links,
     update_expense_transfer,
@@ -26,10 +27,11 @@ from main import (
     vacate_tenant,
 )
 from models import ExpenseTransfer, NotificationLog, PastTenant, PropertyUnit, RentLog, User
-from reminder_engine import delay_label, run_reminder_check
+from reminder_engine import delay_label, run_reminder_check, send_payment_receipt
 from schemas import (
     ExpenseTransferUpdate,
     PropertyUnitUpdate,
+    RentLogCreate,
     RentLogUpdate,
     VacateSettlementRequest,
 )
@@ -115,6 +117,85 @@ class ReminderEngineTests(unittest.TestCase):
             self.db.scalar(select(func.count()).select_from(NotificationLog)),
             1,
         )
+
+    def test_reminder_check_creates_current_month_log_even_when_paused(self) -> None:
+        self.unit.reminder_paused = True
+        self.db.commit()
+
+        with patch("reminder_engine.send_email") as send_email:
+            result = run_reminder_check(
+                self.db,
+                today=date(2026, 12, 15),
+                owner_id=self.owner.id,
+            )
+            repeated_result = run_reminder_check(
+                self.db,
+                today=date(2026, 12, 15),
+                owner_id=self.owner.id,
+            )
+
+        rent_log = self.db.scalar(
+            select(RentLog).where(
+                RentLog.unit_id == self.unit.id,
+                RentLog.billing_month == "2026-12",
+            )
+        )
+        self.assertEqual(result, (1, 0, 0, 0))
+        self.assertEqual(repeated_result, (1, 0, 0, 0))
+        self.assertIsNotNone(rent_log)
+        self.assertEqual(rent_log.amount_due, Decimal("1000.00"))
+        self.assertEqual(rent_log.status, "Pending")
+        send_email.assert_not_called()
+
+    def test_paused_reminders_do_not_suppress_payment_receipt(self) -> None:
+        self.unit.reminder_paused = True
+        rent_log = RentLog(
+            owner_id=self.owner.id,
+            unit_id=self.unit.id,
+            billing_month="2026-12",
+            due_date=date(2026, 12, 1),
+            paid_date=date(2026, 12, 1),
+            amount_due=Decimal("1000.00"),
+            amount_paid=Decimal("1000.00"),
+            status="Paid",
+            delay_days=0,
+        )
+        self.db.add(rent_log)
+        self.db.commit()
+
+        with patch("reminder_engine.send_email", return_value=True) as send_email:
+            result = send_payment_receipt(self.db, self.unit, rent_log)
+
+        self.assertEqual(result, "Sent")
+        send_email.assert_called_once()
+
+    def test_paid_receipt_is_sent_after_rent_log_commit_and_not_on_conflict(self) -> None:
+        committed = []
+        event.listen(self.db, "after_commit", lambda _session: committed.append(True))
+        payload = RentLogCreate(
+            unit_id=self.unit.id,
+            billing_month="2026-12",
+            due_date=date(2026, 12, 1),
+            paid_date=date(2026, 12, 1),
+            amount_due=Decimal("1000.00"),
+            amount_paid=Decimal("1000.00"),
+            payment_mode="UPI",
+        )
+
+        def assert_committed_before_receipt(*_args, **_kwargs) -> str:
+            self.assertTrue(committed)
+            return "Sent"
+
+        with patch(
+            "main.send_payment_receipt",
+            side_effect=assert_committed_before_receipt,
+        ) as send_receipt:
+            create_rent_log(payload, self.owner, self.db)
+            with self.assertRaises(HTTPException) as raised:
+                create_rent_log(payload, self.owner, self.db)
+
+        self.assertEqual(raised.exception.status_code, 409)
+        send_receipt.assert_called_once()
 
     def test_paused_unit_skips_initial_pre_due_and_overdue_triggers(self) -> None:
         self.unit.reminder_paused = True

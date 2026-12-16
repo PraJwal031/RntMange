@@ -13,6 +13,8 @@ import urllib.request
 
 
 from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from database import engine
@@ -436,7 +438,7 @@ def _record_and_send(
 
 
 def send_payment_receipt(db: Session, unit: PropertyUnit, rent_log: RentLog) -> str | None:
-    if unit.reminder_paused or not unit.tenant_email:
+    if not unit.tenant_email:
         return None
 
     month_label = format_billing_month(rent_log.billing_month)
@@ -502,10 +504,69 @@ def send_payment_receipt(db: Session, unit: PropertyUnit, rent_log: RentLog) -> 
     return delivery_status
 
 
+def _ensure_current_month_rent_log(
+    db: Session,
+    unit: PropertyUnit,
+    billing_month: str,
+) -> RentLog:
+    existing = db.scalar(
+        select(RentLog).where(
+            RentLog.owner_id == unit.owner_id,
+            RentLog.unit_id == unit.id,
+            RentLog.billing_month == billing_month,
+        )
+    )
+    if existing is not None:
+        return existing
+
+    year, month = (int(part) for part in billing_month.split("-"))
+    values = {
+        "owner_id": unit.owner_id,
+        "unit_id": unit.id,
+        "billing_month": billing_month,
+        "due_date": due_date_for(year, month, unit.due_day),
+        "amount_due": unit.monthly_rent,
+        "amount_paid": Decimal("0"),
+        "status": "Pending",
+        "delay_days": 0,
+    }
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        statement = postgresql_insert(RentLog).values(**values)
+        db.execute(
+            statement.on_conflict_do_nothing(
+                index_elements=[RentLog.unit_id, RentLog.billing_month]
+            )
+        )
+    elif dialect == "sqlite":
+        statement = sqlite_insert(RentLog).values(**values)
+        db.execute(
+            statement.on_conflict_do_nothing(
+                index_elements=[RentLog.unit_id, RentLog.billing_month]
+            )
+        )
+    else:
+        db.add(RentLog(**values))
+        db.flush()
+
+    rent_log = db.scalar(
+        select(RentLog).where(
+            RentLog.owner_id == unit.owner_id,
+            RentLog.unit_id == unit.id,
+            RentLog.billing_month == billing_month,
+        )
+    )
+    if rent_log is None:
+        raise RuntimeError(
+            f"Could not ensure rent log for unit {unit.id} and month {billing_month}"
+        )
+    return rent_log
+
+
 def run_reminder_check(
     db: Session,
     today: date | None = None,
-    timezone_name: str = "UTC",
+    timezone_name: str = "Asia/Kolkata",
     owner_id: int | None = None,
 ) -> tuple[int, int, int, int]:
     zone = ZoneInfo(timezone_name)
@@ -522,9 +583,6 @@ def run_reminder_check(
     reminders_failed = 0
 
     for unit in units:
-        if unit.reminder_paused:
-            continue
-
         rent_logs = db.scalars(
             select(RentLog).where(
                 RentLog.owner_id == unit.owner_id,
@@ -532,6 +590,18 @@ def run_reminder_check(
             )
         ).all()
         logs_by_month = {rent_log.billing_month: rent_log for rent_log in rent_logs}
+        current_billing_month = local_today.strftime("%Y-%m")
+        if current_billing_month not in logs_by_month:
+            rent_log = _ensure_current_month_rent_log(
+                db,
+                unit,
+                current_billing_month,
+            )
+            logs_by_month[current_billing_month] = rent_log
+            rent_logs.append(rent_log)
+        if unit.reminder_paused:
+            continue
+
         month_candidates = [(local_today.year, local_today.month)]
         if local_today.day == 1 or local_today.day >= 28:
             month_candidates.append(_next_month(local_today.year, local_today.month))
@@ -619,7 +689,7 @@ def run_reminder_check(
     return len(units), reminders_sent, reminders_previewed, reminders_failed
 
 
-def scheduled_reminder_check(timezone_name: str = "UTC") -> None:
+def scheduled_reminder_check(timezone_name: str = "Asia/Kolkata") -> None:
     with engine.connect() as connection:
         acquired = connection.execute(
             text("SELECT pg_try_advisory_lock(:lock_id)"),

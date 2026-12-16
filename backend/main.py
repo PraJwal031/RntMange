@@ -1,13 +1,12 @@
-import logging
-import os
-from contextlib import asynccontextmanager
-from datetime import date
-from decimal import Decimal
-from typing import Annotated
-from urllib.parse import quote
 import calendar
 import logging
 import os
+from contextlib import asynccontextmanager
+from datetime import date, datetime, time
+from decimal import Decimal
+from typing import Annotated
+from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -46,20 +45,32 @@ from schemas import (
 
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper())
-timezone_name = os.getenv("REMINDER_TIMEZONE", "UTC")
-reminder_scheduler = BackgroundScheduler(timezone=timezone_name)
+reminder_timezone = ZoneInfo("Asia/Kolkata")
+timezone_name = reminder_timezone.key
+reminder_scheduler = BackgroundScheduler(timezone=ZoneInfo("Asia/Kolkata"))
 
 
-app = FastAPI(
-    title="RntMange API",
-    docs_url=None,
-    redoc_url=None,
-    openapi_url=None,
-)
+def _daily_reminder_trigger() -> CronTrigger:
+    return CronTrigger(hour=9, minute=0, timezone=ZoneInfo("Asia/Kolkata"))
 
-@app.get("/health", include_in_schema=False)
-def health_check():
-    return {"status": "ok"}
+
+def _should_run_startup_catchup(now: datetime) -> bool:
+    local_time = now.astimezone(reminder_timezone).time().replace(tzinfo=None)
+    return local_time >= time(9, 0)
+
+
+def _schedule_startup_catchup(now: datetime) -> None:
+    if not _should_run_startup_catchup(now):
+        return
+    reminder_scheduler.add_job(
+        scheduled_reminder_check,
+        trigger="date",
+        run_date=now,
+        kwargs={"timezone_name": timezone_name},
+        id="startup-reminder-catch-up",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
 
 
 @asynccontextmanager
@@ -76,13 +87,15 @@ async def lifespan(_: FastAPI):
             )
     reminder_scheduler.add_job(
         scheduled_reminder_check,
-        CronTrigger(hour=9, minute=0, timezone=timezone_name),
+        _daily_reminder_trigger(),
         kwargs={"timezone_name": timezone_name},
         id="daily-rent-reminders",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
+        misfire_grace_time=3600,
     )
+    _schedule_startup_catchup(datetime.now(reminder_timezone))
     reminder_scheduler.start()
     try:
         yield
@@ -94,6 +107,9 @@ app = FastAPI(
     title="Property Management API",
     version="1.0.0",
     description="Multi-tenant rental, payment, and property management API.",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
     lifespan=lifespan,
 )
 cors_origins = [
@@ -176,7 +192,7 @@ def _normalize_phone(phone: str | None) -> str | None:
     return phone.strip() or None
 
 
-@app.get("/health")
+@app.get("/health", include_in_schema=False)
 def health() -> dict[str, str]:
     return {"status": "ok"}
 
@@ -345,10 +361,12 @@ def create_rent_log(
     if row.paid_date:
         row.delay_days = (row.paid_date - row.due_date).days
     db.add(row)
-    if row.status == "Paid":
-        send_payment_receipt(db, unit, row)
     _commit_or_conflict(db, "A rent log already exists for this unit and billing month")
     db.refresh(row)
+    if row.status == "Paid":
+        delivery_status = send_payment_receipt(db, unit, row)
+        if delivery_status is not None:
+            db.commit()
     return row
 
 
@@ -391,11 +409,14 @@ def update_rent_log(
     for key, value in updates.items():
         setattr(row, key, value)
     _refresh_rent_calculations(row)
-    if not was_paid and row.status == "Paid":
-        unit = _owned_unit(db, current_user.id, row.unit_id)
-        send_payment_receipt(db, unit, row)
+    send_receipt = not was_paid and row.status == "Paid"
     _commit_or_conflict(db, "A rent log already exists for this unit and billing month")
     db.refresh(row)
+    if send_receipt:
+        unit = _owned_unit(db, current_user.id, row.unit_id)
+        delivery_status = send_payment_receipt(db, unit, row)
+        if delivery_status is not None:
+            db.commit()
     return row
 
 

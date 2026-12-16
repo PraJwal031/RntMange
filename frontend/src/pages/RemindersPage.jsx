@@ -140,7 +140,7 @@ export default function RemindersPage({ user }) {
             </div>
           </div>
           <div className="mt-4 flex items-center gap-2 rounded-xl border border-indigo-100/80 bg-white/70 px-3 py-2.5 text-[10px] font-semibold text-indigo-700">
-            <Clock3 size={14} /> Daily schedule follows your backend REMINDER_TIMEZONE setting.
+            <Clock3 size={14} /> Daily checks run at 9:00 AM Asia/Kolkata; a startup catch-up covers missed morning runs.
           </div>
         </div>
         <div className="grid grid-cols-3 gap-2">

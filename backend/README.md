@@ -12,9 +12,9 @@ FastAPI backend for multi-tenant rental management. PostgreSQL records are owner
    uvicorn main:app --reload
    ```
 
-3. Open `http://127.0.0.1:8000/docs` for the interactive API documentation.
+3. Check `http://127.0.0.1:8000/health` for the API health response. Swagger, ReDoc, and OpenAPI endpoints are disabled.
 
-The app creates missing tables on startup. The reminder scheduler runs daily at 09:00 in `REMINDER_TIMEZONE` (default UTC) and uses a PostgreSQL advisory lock to avoid duplicate runs across app workers; configure `SMTP_EMAIL` and `SMTP_APP_PASSWORD` to send email. Without them, a `Preview` delivery event is stored without logging tenant or message details to application logs. WhatsApp and SMS links are returned by `GET /api/properties/{unit_id}/reminder-links`.
+The app creates missing tables on startup. The reminder scheduler runs daily at 09:00 Asia/Kolkata and uses a PostgreSQL advisory lock to avoid duplicate runs across app workers. If the service starts after 09:00 IST, it also runs a startup catch-up check. Configure Brevo or `SMTP_EMAIL` and `SMTP_APP_PASSWORD` to send email. Without email delivery configured, a `Preview` delivery event is stored without logging tenant or message details to application logs. WhatsApp and SMS links are returned by `GET /api/properties/{unit_id}/reminder-links`.
 
 Set `CORS_ORIGINS` to a comma-separated list of trusted frontend origins before deployment. Keep `.env` private and use a database migration workflow when evolving an existing production schema.
 
