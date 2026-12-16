@@ -50,6 +50,18 @@ timezone_name = os.getenv("REMINDER_TIMEZONE", "UTC")
 reminder_scheduler = BackgroundScheduler(timezone=timezone_name)
 
 
+app = FastAPI(
+    title="RntMange API",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
+
+@app.get("/health", include_in_schema=False)
+def health_check():
+    return {"status": "ok"}
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     validate_jwt_config()

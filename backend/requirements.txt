@@ -8,3 +8,18 @@ apscheduler>=3.10,<4.0
 passlib[bcrypt]>=1.7.4,<2.0
 bcrypt<4.1
 python-jose[cryptography]>=3.3,<4.0
+
+
+
+
+## RntMange — Infrastructure & Services Stack
+
+| Service / Component | URL | Purpose & Role |
+| :--- | :--- | :--- |
+| **Live Web App (Frontend)** | https://rnt-mange.vercel.app | React/Vite user interface for managing properties, units, tenants, rent logs, and receipts. |
+| **Backend API** | https://rntmange-api.onrender.com | Python FastAPI server handling database operations, authentication, email triggers, and the daily 9:00 AM IST APScheduler job. |
+| **Vercel Dashboard** | https://vercel.com | Hosts the frontend (`frontend/`) and auto-deploys from the `MASTER` branch. |
+| **Render Dashboard** | https://dashboard.render.com | Hosts the backend web service (`rntmange-api`), environment variables (`BREVO_API_KEY`, DB credentials), and server logs. |
+| **GitHub Repository** | https://github.com/PraJwal031/RntMange | Source code repository and version control (`MASTER` branch). |
+| **GitHub Actions (Keep-Alive)** | https://github.com/PraJwal031/RntMange/actions | Runs `.github/workflows/keep-alive.yml` every ~10–15 minutes to ping `/docs` and keep the Render free-tier backend awake. |
+| **Brevo (Transactional Email)** | https://app.brevo.com | Sends automated rent reminders and payment receipts via HTTPS API (`https://api.brevo.com/v3/smtp/email`) using verified sender `RntManage <prajwal.ecome2@gmail.com>`. |
