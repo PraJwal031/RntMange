@@ -11,4 +11,4 @@ jobs:
     steps:
       - name: Ping Render API
         run: |
-          curl --silent --show-error --max-time 60 https://rntmange-api.onrender.com/docs > /dev/null
+          curl --fail --silent --show-error --max-time 60 https://rntmange-api.onrender.com/health
