@@ -376,7 +376,7 @@ def _send_owner_quick_links(
             owner_body,
             html_body=owner_html,
         )
-    except (OSError, smtplib.SMTPException):
+    except (OSError,RuntimeError, smtplib.SMTPException):
         logger.exception("Owner quick-link email failed for unit %s", unit.id)
 
 
@@ -407,7 +407,7 @@ def _record_and_send(
                 body,
                 html_body=html_body,
             )
-        except (OSError, smtplib.SMTPException):
+        except (OSError,RuntimeError, smtplib.SMTPException):
             logger.exception(
                 "Email reminder failed for unit %s, billing month %s",
                 unit.id,
@@ -483,7 +483,7 @@ def send_payment_receipt(db: Session, unit: PropertyUnit, rent_log: RentLog) -> 
             body,
             html_body=rich_html,
         )
-    except (OSError, smtplib.SMTPException):
+    except (OSError,RuntimeError, smtplib.SMTPException):
         logger.exception("Payment receipt email failed for rent log %s", rent_log.id)
         delivery_status = DELIVERY_FAILED
     else:
