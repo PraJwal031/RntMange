@@ -5,6 +5,9 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated
 from urllib.parse import quote
+import calendar
+import logging
+import os
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -237,9 +240,30 @@ def update_property(
         raise HTTPException(status_code=422, detail="Occupied units require a tenant name")
     for key, value in updates.items():
         setattr(unit, key, value)
+
+    if "due_day" in updates or "monthly_rent" in updates:
+        current_month = date.today().strftime("%Y-%m")
+        unpaid_logs = db.scalars(
+            select(RentLog).where(
+                RentLog.owner_id == current_user.id,
+                RentLog.unit_id == unit.id,
+                RentLog.billing_month >= current_month,
+                RentLog.amount_paid == 0,
+            )
+        ).all()
+        for log in unpaid_logs:
+            if "due_day" in updates:
+                year, month = (int(part) for part in log.billing_month.split("-"))
+                max_day = calendar.monthrange(year, month)[1]
+                log.due_date = date(year, month, min(unit.due_day, max_day))
+            if "monthly_rent" in updates:
+                log.amount_due = unit.monthly_rent
+            _refresh_rent_calculations(log)
+
     db.commit()
     db.refresh(unit)
     return unit
+
 
 
 @app.delete("/api/properties/{unit_id}", status_code=status.HTTP_204_NO_CONTENT)
