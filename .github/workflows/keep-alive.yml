@@ -2,7 +2,8 @@ name: Keep Render Backend Awake
 
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    # 11:45 AM, 12:15 PM, 12:45 PM, 1:15 PM, 1:45 PM, 2:15 PM IST
+    - cron: '15,45 6,7,8 * * *'
   workflow_dispatch:
 
 jobs:
@@ -11,4 +12,4 @@ jobs:
     steps:
       - name: Ping Render API
         run: |
-          curl --fail --silent --show-error --max-time 60 https://rntmange-api.onrender.com/health
+          curl --fail --silent --show-error --max-time 60 https://onrender.com
