@@ -1,17 +1,13 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { currentDateInTimeZone } from "../utils";
 import Modal, { FormField, ModalActions } from "./Modal";
 import { useToast } from "./Toast";
 
 const TYPES = ["Property Expense", "Transfer Out", "Return In"];
 
-function localToday() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-
 export default function ExpenseModal({ open, entry, onClose, onSaved }) {
-  const [form, setForm] = useState({ entry_date: localToday(), entry_type: TYPES[0], category_or_person: "", description: "", amount: "" });
+  const [form, setForm] = useState({ entry_date: currentDateInTimeZone(), entry_type: TYPES[0], category_or_person: "", description: "", amount: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const showToast = useToast();
@@ -24,7 +20,7 @@ export default function ExpenseModal({ open, entry, onClose, onSaved }) {
       category_or_person: entry.category_or_person,
       description: entry.description || "",
       amount: String(entry.amount),
-    } : { entry_date: localToday(), entry_type: TYPES[0], category_or_person: "", description: "", amount: "" });
+    } : { entry_date: currentDateInTimeZone(), entry_type: TYPES[0], category_or_person: "", description: "", amount: "" });
     setError("");
   }, [open, entry]);
 

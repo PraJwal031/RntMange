@@ -1,20 +1,15 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { dueDateForMonth, formatMoney } from "../utils";
+import { currentDateInTimeZone, dueDateForMonth, formatMoney } from "../utils";
 import Modal, { FormField, ModalActions } from "./Modal";
 import { useToast } from "./Toast";
 
 const PAYMENT_MODES = ["UPI", "Bank Transfer", "Card", "Cash"];
 
-function localToday() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-
 export default function PaymentModal({ open, unit, log, month, currency, onClose, onSaved }) {
   const outstanding = Math.max(0, Number(log?.amount_due ?? unit?.monthly_rent ?? 0) - Number(log?.amount_paid || 0));
   const [amount, setAmount] = useState(String(outstanding));
-  const [paidDate, setPaidDate] = useState(localToday);
+  const [paidDate, setPaidDate] = useState(currentDateInTimeZone);
   const [paymentMode, setPaymentMode] = useState("UPI");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -23,7 +18,7 @@ export default function PaymentModal({ open, unit, log, month, currency, onClose
   useEffect(() => {
     if (!open) return;
     setAmount(String(outstanding));
-    setPaidDate(localToday());
+    setPaidDate(currentDateInTimeZone());
     setPaymentMode("UPI");
     setError("");
   }, [open, unit?.id, log?.id, outstanding]);
@@ -35,8 +30,8 @@ export default function PaymentModal({ open, unit, log, month, currency, onClose
     const received = Number(amount);
     try {
       if (log) {
-        await api.rentLogs.update(log.id, {
-          amount_paid: Number(log.amount_paid || 0) + received,
+        await api.rentLogs.pay(log.id, {
+          amount_received: received,
           paid_date: paidDate,
           payment_mode: paymentMode,
         });
@@ -52,7 +47,9 @@ export default function PaymentModal({ open, unit, log, month, currency, onClose
           notes: null,
         });
       }
-      showToast("Payment recorded in your rent ledger.");
+      showToast(unit?.tenant_email?.trim()
+        ? "Payment recorded in your rent ledger."
+        : "Payment recorded. No receipt email was sent because the tenant has no email address.");
       onSaved();
       onClose();
     } catch (requestError) {

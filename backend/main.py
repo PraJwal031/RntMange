@@ -12,7 +12,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import case, func, select, text
+from sqlalchemy import case, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,9 +22,10 @@ from models import ExpenseTransfer, NotificationLog, PastTenant, PropertyUnit, R
 from reminder_engine import (
     build_action_links,
     format_inr,
-    run_reminder_check,
+    run_locked_reminder_check,
     scheduled_reminder_check,
     send_payment_receipt,
+    today_in_timezone,
 )
 from schemas import (
     ExpenseTransferCreate,
@@ -39,6 +40,7 @@ from schemas import (
     ReminderRunResult,
     RentLogCreate,
     RentLogRead,
+    RentPaymentRequest,
     RentLogUpdate,
     VacateSettlementRequest,
 )
@@ -270,7 +272,7 @@ def update_property(
         setattr(unit, key, value)
 
     if "due_day" in updates or "monthly_rent" in updates:
-        current_month = date.today().strftime("%Y-%m")
+        current_month = today_in_timezone(timezone_name).strftime("%Y-%m")
         unpaid_logs = db.scalars(
             select(RentLog).where(
                 RentLog.owner_id == current_user.id,
@@ -351,7 +353,7 @@ def create_rent_log(
         raise HTTPException(status_code=422, detail="Amount paid cannot exceed amount due")
     values = payload.model_dump()
     if values["amount_paid"] > 0 and values["paid_date"] is None:
-        values["paid_date"] = date.today()
+        values["paid_date"] = today_in_timezone(timezone_name)
     row = RentLog(
         owner_id=current_user.id,
         status=_rent_status(values["amount_due"], values["amount_paid"]),
@@ -388,10 +390,15 @@ def update_rent_log(
 ) -> RentLog:
     row = _rent_log(db, current_user.id, log_id)
     updates = payload.model_dump(exclude_unset=True)
-    for field in ("billing_month", "due_date", "amount_due", "amount_paid"):
+    if "amount_paid" in updates:
+        raise HTTPException(
+            status_code=422,
+            detail="Use the rent payment endpoint to record an additional payment",
+        )
+    for field in ("billing_month", "due_date", "amount_due"):
         if field in updates and updates[field] is None:
             raise HTTPException(status_code=422, detail=f"{field} cannot be null")
-    updated_amount_paid = updates.get("amount_paid", row.amount_paid)
+    updated_amount_paid = row.amount_paid
     updated_paid_date = updates.get("paid_date", row.paid_date)
     if updated_amount_paid > 0 and updated_paid_date is None:
         raise HTTPException(
@@ -413,6 +420,34 @@ def update_rent_log(
     _commit_or_conflict(db, "A rent log already exists for this unit and billing month")
     db.refresh(row)
     if send_receipt:
+        unit = _owned_unit(db, current_user.id, row.unit_id)
+        delivery_status = send_payment_receipt(db, unit, row)
+        if delivery_status is not None:
+            db.commit()
+    return row
+
+
+@app.post("/api/rent-logs/{log_id}/payments", response_model=RentLogRead)
+def record_rent_payment(
+    log_id: int,
+    payload: RentPaymentRequest,
+    current_user: CurrentUser,
+    db: Annotated[Session, Depends(get_db)],
+) -> RentLog:
+    row = _rent_log(db, current_user.id, log_id)
+    db.refresh(row, with_for_update=True)
+    updated_amount_paid = row.amount_paid + payload.amount_received
+    if updated_amount_paid > row.amount_due:
+        raise HTTPException(status_code=422, detail="Amount received exceeds the outstanding rent")
+
+    was_paid = row.status == "Paid"
+    row.amount_paid = updated_amount_paid
+    row.paid_date = payload.paid_date
+    row.payment_mode = payload.payment_mode
+    _refresh_rent_calculations(row)
+    _commit_or_conflict(db, "Could not record the rent payment")
+    db.refresh(row)
+    if not was_paid and row.status == "Paid":
         unit = _owned_unit(db, current_user.id, row.unit_id)
         delivery_status = send_payment_receipt(db, unit, row)
         if delivery_status is not None:
@@ -547,28 +582,51 @@ def vacate_tenant(
         deductions=payload.deductions,
         deduction_reason=payload.deduction_reason,
         net_refunded=unit.advance_held - payload.deductions,
-        settled_date=payload.settled_date or date.today(),
+        settled_date=payload.settled_date or today_in_timezone(timezone_name),
     )
+
+    transition = db.execute(
+        update(PropertyUnit)
+        .where(
+            PropertyUnit.id == unit.id,
+            PropertyUnit.owner_id == current_user.id,
+            PropertyUnit.status == "Occupied",
+            PropertyUnit.property_name == unit.property_name,
+            PropertyUnit.unit_name == unit.unit_name,
+            PropertyUnit.tenant_name == unit.tenant_name,
+            PropertyUnit.tenant_phone == unit.tenant_phone,
+            PropertyUnit.tenant_alt_phone == unit.tenant_alt_phone,
+            PropertyUnit.tenant_email == unit.tenant_email,
+            PropertyUnit.advance_held == unit.advance_held,
+        )
+        .values(
+            tenant_name=None,
+            tenant_phone=None,
+            tenant_alt_phone=None,
+            tenant_email=None,
+            advance_held=Decimal("0"),
+            advance_paid_date=None,
+            reminder_paused=False,
+            status="Vacant",
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if transition.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Unit state changed; refresh and try again")
+
     db.add(archived)
     if archived.net_refunded > 0:
         db.add(
             ExpenseTransfer(
                 owner_id=current_user.id,
-                entry_date=date.today(),
+                entry_date=today_in_timezone(timezone_name),
                 entry_type="Transfer Out",
                 category_or_person=unit.tenant_name,
                 description="Security deposit settlement refund",
                 amount=archived.net_refunded,
             )
         )
-    unit.tenant_name = None
-    unit.tenant_phone = None
-    unit.tenant_alt_phone = None
-    unit.tenant_email = None
-    unit.advance_held = Decimal("0")
-    unit.advance_paid_date = None
-    unit.reminder_paused = False
-    unit.status = "Vacant"
     db.commit()
     db.refresh(archived)
     return archived
@@ -625,7 +683,7 @@ def kpi_summary(
     ] = None,
 ) -> KPISummary:
     owner_id = current_user.id
-    selected_month = billing_month or date.today().strftime("%Y-%m")
+    selected_month = billing_month or today_in_timezone(timezone_name).strftime("%Y-%m")
     total_collected = db.scalar(
         select(func.coalesce(func.sum(RentLog.amount_paid), 0)).where(
             RentLog.owner_id == owner_id
@@ -701,14 +759,24 @@ def kpi_summary(
 @app.post("/api/reminders/run", response_model=ReminderRunResult)
 def manual_reminder_check(
     current_user: CurrentUser,
-    db: Annotated[Session, Depends(get_db)],
 ) -> ReminderRunResult:
-    checked_units, reminders_sent, reminders_previewed, reminders_failed = run_reminder_check(
-        db, timezone_name=timezone_name, owner_id=current_user.id
+    result = run_locked_reminder_check(
+        timezone_name=timezone_name,
+        owner_id=current_user.id,
     )
+    if result is None:
+        raise HTTPException(status_code=409, detail="A reminder check is already running")
+    (
+        checked_units,
+        reminders_sent,
+        reminders_previewed,
+        reminders_failed,
+        reminders_skipped,
+    ) = result
     return ReminderRunResult(
         checked_units=checked_units,
         reminders_sent=reminders_sent,
         reminders_previewed=reminders_previewed,
         reminders_failed=reminders_failed,
+        reminders_skipped=reminders_skipped,
     )

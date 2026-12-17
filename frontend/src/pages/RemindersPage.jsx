@@ -15,7 +15,14 @@ import { api } from "../api";
 import PageHeading, { EmptyState, ErrorState, LoadingState, PrimaryButton } from "../components/PageHeading";
 import StatusPill from "../components/StatusPill";
 import { useToast } from "../components/Toast";
-import { delayLabel, formatDate, formatMoney, formatMonth, formatShortDate } from "../utils";
+import {
+  currentDateInTimeZone,
+  delayLabel,
+  formatDate,
+  formatMoney,
+  formatMonth,
+  formatShortDate,
+} from "../utils";
 
 const TRIGGER_LABELS = {
   "1st_of_month": "Monthly opening reminder",
@@ -44,6 +51,12 @@ function deliveryDetails(messageBody) {
   };
 }
 
+function isRentLogOverdue(row, today) {
+  return row.status !== "Paid"
+    && Number(row.amount_paid) < Number(row.amount_due)
+    && row.due_date < today;
+}
+
 export default function RemindersPage({ user }) {
   const [tab, setTab] = useState("rent");
   const [logs, setLogs] = useState([]);
@@ -56,6 +69,7 @@ export default function RemindersPage({ user }) {
   const [error, setError] = useState("");
   const showToast = useToast();
   const currency = user?.currency_code || "INR";
+  const today = currentDateInTimeZone();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -89,9 +103,13 @@ export default function RemindersPage({ user }) {
   const filteredRentLogs = useMemo(() => {
     return rentLogs
       .filter((row) => (unitFilter === "all" ? true : String(row.unit_id) === unitFilter))
-      .filter((row) => (statusFilter === "all" ? true : row.status === statusFilter))
+      .filter((row) => {
+        if (statusFilter === "all") return true;
+        if (statusFilter === "Overdue") return isRentLogOverdue(row, today);
+        return row.status === statusFilter;
+      })
       .sort((a, b) => (b.billing_month || "").localeCompare(a.billing_month || "") || b.id - a.id);
-  }, [rentLogs, unitFilter, statusFilter]);
+  }, [rentLogs, unitFilter, statusFilter, today]);
 
   const stats = useMemo(() => ({
     rentCount: rentLogs.length,
@@ -107,6 +125,7 @@ export default function RemindersPage({ user }) {
         result.reminders_sent ? `${result.reminders_sent} sent` : "",
         result.reminders_previewed ? `${result.reminders_previewed} previewed` : "",
         result.reminders_failed ? `${result.reminders_failed} failed` : "",
+        result.reminders_skipped ? `${result.reminders_skipped} skipped (missing tenant contact)` : "",
       ].filter(Boolean);
       showToast(outcomes.length
         ? `${outcomes.join(", ")} across ${result.checked_units} units.`
@@ -158,22 +177,26 @@ export default function RemindersPage({ user }) {
       </section>
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-card">
+        <div className="grid w-full grid-cols-2 rounded-xl border border-slate-200 bg-white p-1 shadow-card sm:inline-flex sm:w-auto">
           <button
             type="button"
             onClick={() => setTab("rent")}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${tab === "rent" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+            aria-label={`Rent Payment Logs (${rentLogs.length})`}
+            className={`flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold transition sm:px-3.5 ${tab === "rent" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
           >
             <FileSpreadsheet size={14} />
-            Rent Payment Logs ({rentLogs.length})
+            <span className="truncate sm:hidden">Rent logs ({rentLogs.length})</span>
+            <span className="hidden sm:inline">Rent Payment Logs ({rentLogs.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setTab("reminders")}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${tab === "reminders" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+            aria-label={`Reminder Activity (${logs.length})`}
+            className={`flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold transition sm:px-3.5 ${tab === "reminders" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
           >
             <BellRing size={14} />
-            Reminder Activity ({logs.length})
+            <span className="truncate sm:hidden">Reminders ({logs.length})</span>
+            <span className="hidden sm:inline">Reminder Activity ({logs.length})</span>
           </button>
         </div>
 
@@ -222,6 +245,7 @@ export default function RemindersPage({ user }) {
                 <option value="Paid">Paid</option>
                 <option value="Partial">Partial</option>
                 <option value="Pending">Pending</option>
+                <option value="Overdue">Overdue</option>
               </select>
             </div>
           </div>
@@ -248,7 +272,7 @@ export default function RemindersPage({ user }) {
                         <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700">
                           {formatMonth(row.billing_month)}
                         </span>
-                        <StatusPill status={row.status} />
+                        <StatusPill status={isRentLogOverdue(row, today) ? "Overdue" : row.status} />
                         {row.notes && (
                           <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
                             {row.notes}

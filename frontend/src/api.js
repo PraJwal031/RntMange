@@ -83,6 +83,7 @@ rentLogs: {
       return request(`/api/rent-logs?${params.toString()}`, { signal });
     },
     create: (body) => request("/api/rent-logs", json("POST", body)),
+    pay: (id, body) => request(`/api/rent-logs/${id}/payments`, json("POST", body)),
     update: (id, body) => request(`/api/rent-logs/${id}`, json("PATCH", body)),
     remove: (id) => request(`/api/rent-logs/${id}`, { method: "DELETE" }),
   },

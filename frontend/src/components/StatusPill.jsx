@@ -4,6 +4,7 @@ const STYLES = {
   Paid: "border-emerald-200 bg-emerald-50 text-emerald-700",
   Partial: "border-amber-200 bg-amber-50 text-amber-700",
   Pending: "border-slate-200 bg-slate-50 text-slate-600",
+  Overdue: "border-rose-200 bg-rose-50 text-rose-700",
   Occupied: "border-emerald-200 bg-emerald-50 text-emerald-700",
   Vacant: "border-slate-200 bg-slate-50 text-slate-500",
 };

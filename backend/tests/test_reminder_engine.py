@@ -3,7 +3,7 @@ import smtplib
 import unittest
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
 
@@ -20,6 +20,8 @@ from database import Base
 from main import (
     create_rent_log,
     kpi_summary,
+    manual_reminder_check,
+    record_rent_payment,
     reminder_links,
     update_expense_transfer,
     update_property,
@@ -27,12 +29,19 @@ from main import (
     vacate_tenant,
 )
 from models import ExpenseTransfer, NotificationLog, PastTenant, PropertyUnit, RentLog, User
-from reminder_engine import delay_label, run_reminder_check, send_payment_receipt
+from reminder_engine import (
+    delay_label,
+    run_locked_reminder_check,
+    run_reminder_check,
+    send_payment_receipt,
+    today_in_timezone,
+)
 from schemas import (
     ExpenseTransferUpdate,
     PropertyUnitUpdate,
     RentLogCreate,
     RentLogUpdate,
+    RentPaymentRequest,
     VacateSettlementRequest,
 )
 
@@ -102,13 +111,13 @@ class ReminderEngineTests(unittest.TestCase):
 
     def test_manual_reminder_check_only_checks_requested_owner(self) -> None:
         with patch("reminder_engine.send_email", return_value=True) as send_email:
-            checked, sent, previewed, failed = run_reminder_check(
+            checked, sent, previewed, failed, skipped = run_reminder_check(
                 self.db,
                 today=date(2026, 12, 15),
                 owner_id=self.owner.id,
             )
 
-        self.assertEqual((checked, sent, previewed, failed), (1, 1, 0, 0))
+            self.assertEqual((checked, sent, previewed, failed, skipped), (1, 1, 0, 0, 0))
         send_email.assert_called_once()
         notification = self.db.scalar(select(NotificationLog))
         self.assertEqual(notification.owner_id, self.owner.id)
@@ -116,6 +125,101 @@ class ReminderEngineTests(unittest.TestCase):
         self.assertEqual(
             self.db.scalar(select(func.count()).select_from(NotificationLog)),
             1,
+        )
+
+    def test_manual_reminder_endpoint_uses_shared_scheduler_lock(self) -> None:
+        with patch(
+            "main.run_locked_reminder_check",
+            return_value=(2, 1, 0, 0, 1),
+        ) as run_locked:
+            result = manual_reminder_check(self.owner)
+
+        self.assertEqual(result.checked_units, 2)
+        self.assertEqual(result.reminders_sent, 1)
+        self.assertEqual(result.reminders_skipped, 1)
+        run_locked.assert_called_once_with(
+            timezone_name="Asia/Kolkata",
+            owner_id=self.owner.id,
+        )
+
+        with patch("main.run_locked_reminder_check", return_value=None):
+            with self.assertRaises(HTTPException) as raised:
+                manual_reminder_check(self.owner)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_locked_reminder_check_releases_advisory_lock(self) -> None:
+        connection = MagicMock()
+        lock_result = MagicMock()
+        lock_result.scalar_one.return_value = True
+        connection.execute.side_effect = [lock_result, MagicMock()]
+        connection_context = MagicMock()
+        connection_context.__enter__.return_value = connection
+        session = MagicMock()
+        session_context = MagicMock()
+        session_context.__enter__.return_value = session
+
+        with (
+            patch("reminder_engine.engine.connect", return_value=connection_context),
+            patch("reminder_engine.Session", return_value=session_context),
+            patch(
+                "reminder_engine.run_reminder_check",
+                return_value=(1, 0, 0, 0, 0),
+            ) as run_check,
+        ):
+            result = run_locked_reminder_check(owner_id=self.owner.id)
+
+        self.assertEqual(result, (1, 0, 0, 0, 0))
+        self.assertEqual(connection.execute.call_count, 2)
+        self.assertIn("pg_try_advisory_lock", str(connection.execute.call_args_list[0].args[0]))
+        self.assertIn("pg_advisory_unlock", str(connection.execute.call_args_list[1].args[0]))
+        run_check.assert_called_once_with(
+            session,
+            timezone_name="Asia/Kolkata",
+            owner_id=self.owner.id,
+        )
+
+    def test_zero_rent_log_is_marked_paid(self) -> None:
+        self.unit.monthly_rent = Decimal("0.00")
+        self.db.commit()
+
+        with patch("reminder_engine.send_email") as send_email:
+            result = run_reminder_check(
+                self.db,
+                today=date(2026, 12, 15),
+                owner_id=self.owner.id,
+            )
+
+        rent_log = self.db.scalar(
+            select(RentLog).where(
+                RentLog.unit_id == self.unit.id,
+                RentLog.billing_month == "2026-12",
+            )
+        )
+        self.assertEqual(result, (1, 0, 0, 0, 0))
+        self.assertEqual(rent_log.status, "Paid")
+        send_email.assert_not_called()
+
+    def test_reminder_run_counts_units_without_contact_as_skipped(self) -> None:
+        self.unit.tenant_email = None
+        self.unit.tenant_phone = None
+        self.unit.tenant_alt_phone = None
+        self.db.commit()
+
+        with patch("reminder_engine.send_email") as send_email:
+            result = run_reminder_check(
+                self.db,
+                today=date(2026, 12, 15),
+                owner_id=self.owner.id,
+            )
+
+        self.assertEqual(result, (1, 0, 0, 0, 1))
+        send_email.assert_not_called()
+
+    def test_timezone_date_uses_kolkata_calendar_day(self) -> None:
+        utc_time = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
+        self.assertEqual(
+            today_in_timezone("Asia/Kolkata", utc_time),
+            date(2026, 12, 17),
         )
 
     def test_reminder_check_creates_current_month_log_even_when_paused(self) -> None:
@@ -140,8 +244,8 @@ class ReminderEngineTests(unittest.TestCase):
                 RentLog.billing_month == "2026-12",
             )
         )
-        self.assertEqual(result, (1, 0, 0, 0))
-        self.assertEqual(repeated_result, (1, 0, 0, 0))
+        self.assertEqual(result, (1, 0, 0, 0, 0))
+        self.assertEqual(repeated_result, (1, 0, 0, 0, 0))
         self.assertIsNotNone(rent_log)
         self.assertEqual(rent_log.amount_due, Decimal("1000.00"))
         self.assertEqual(rent_log.status, "Pending")
@@ -221,7 +325,7 @@ class ReminderEngineTests(unittest.TestCase):
                 owner_id=self.owner.id,
             )
 
-        self.assertEqual(result, (1, 0, 0, 0))
+        self.assertEqual(result, (1, 0, 0, 0, 0))
         send_email.assert_not_called()
         self.assertEqual(
             self.db.scalar(select(func.count()).select_from(NotificationLog)),
@@ -250,7 +354,7 @@ class ReminderEngineTests(unittest.TestCase):
                 owner_id=self.owner.id,
             )
 
-        self.assertEqual(result, (1, 1, 0, 0))
+        self.assertEqual(result, (1, 1, 0, 0, 0))
         send_email.assert_called_once()
         notification = self.db.scalar(select(NotificationLog))
         self.assertEqual(notification.billing_month, "2026-11")
@@ -263,7 +367,7 @@ class ReminderEngineTests(unittest.TestCase):
                 today=date(2026, 12, 15),
                 owner_id=self.owner.id,
             )
-            self.assertEqual(preview_result, (1, 0, 1, 0))
+            self.assertEqual(preview_result, (1, 0, 1, 0, 0))
             send_email.assert_called_once()
 
         preview = self.db.scalar(select(NotificationLog))
@@ -277,7 +381,7 @@ class ReminderEngineTests(unittest.TestCase):
                 owner_id=self.owner.id,
             )
 
-        self.assertEqual(sent_result, (1, 1, 0, 0))
+        self.assertEqual(sent_result, (1, 1, 0, 0, 0))
         send_email.assert_called_once()
         notifications = self.db.scalars(select(NotificationLog).order_by(NotificationLog.id)).all()
         self.assertEqual(len(notifications), 2)
@@ -292,7 +396,7 @@ class ReminderEngineTests(unittest.TestCase):
                 owner_id=self.owner.id,
             )
 
-        self.assertEqual(failed_result, (1, 0, 0, 1))
+        self.assertEqual(failed_result, (1, 0, 0, 1, 0))
         failed_log = self.db.scalar(select(NotificationLog))
         self.assertTrue(failed_log.message_body.startswith("[Failed] "))
 
@@ -303,7 +407,7 @@ class ReminderEngineTests(unittest.TestCase):
                 owner_id=self.owner.id,
             )
 
-        self.assertEqual(retry_result, (1, 1, 0, 0))
+        self.assertEqual(retry_result, (1, 1, 0, 0, 0))
         send_email.assert_called_once()
 
     def test_alternate_phone_is_trimmed_and_used_for_reminder_links(self) -> None:
@@ -339,7 +443,7 @@ class ReminderEngineTests(unittest.TestCase):
                 owner_id=self.owner.id,
             )
 
-        self.assertEqual(result, (1, 0, 1, 0))
+        self.assertEqual(result, (1, 0, 1, 0, 0))
         build_links.assert_called_once()
         self.assertEqual(build_links.call_args.args[0], "+91 98765 43211")
 
@@ -414,6 +518,109 @@ class ReminderEngineTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 400)
         self.assertEqual(rent_log.paid_date, date(2026, 12, 1))
 
+    def test_payment_endpoint_adds_to_current_amount_and_rejects_stale_patch(self) -> None:
+        rent_log = RentLog(
+            owner_id=self.owner.id,
+            unit_id=self.unit.id,
+            billing_month="2026-12",
+            due_date=date(2026, 12, 1),
+            paid_date=date(2026, 12, 2),
+            amount_due=Decimal("1000.00"),
+            amount_paid=Decimal("200.00"),
+            status="Partial",
+            delay_days=1,
+        )
+        self.db.add(rent_log)
+        self.db.commit()
+
+        first = record_rent_payment(
+            rent_log.id,
+            RentPaymentRequest(
+                amount_received=Decimal("100.00"),
+                paid_date=date(2026, 12, 3),
+                payment_mode="UPI",
+            ),
+            self.owner,
+            self.db,
+        )
+        first_amount_paid = first.amount_paid
+        second = record_rent_payment(
+            rent_log.id,
+            RentPaymentRequest(
+                amount_received=Decimal("200.00"),
+                paid_date=date(2026, 12, 4),
+                payment_mode="Cash",
+            ),
+            self.owner,
+            self.db,
+        )
+
+        self.assertEqual(first_amount_paid, Decimal("300.00"))
+        self.assertEqual(second.amount_paid, Decimal("500.00"))
+        self.assertEqual(second.status, "Partial")
+
+        with self.assertRaises(HTTPException) as raised:
+            update_rent_log(
+                rent_log.id,
+                RentLogUpdate(amount_paid=Decimal("700.00")),
+                self.owner,
+                self.db,
+            )
+        self.assertEqual(raised.exception.status_code, 422)
+
+        with self.assertRaises(HTTPException) as raised:
+            record_rent_payment(
+                rent_log.id,
+                RentPaymentRequest(
+                    amount_received=Decimal("600.00"),
+                    paid_date=date(2026, 12, 5),
+                    payment_mode="UPI",
+                ),
+                self.owner,
+                self.db,
+            )
+        self.assertEqual(raised.exception.status_code, 422)
+        self.assertEqual(rent_log.amount_paid, Decimal("500.00"))
+
+    def test_payment_endpoint_sends_receipt_after_full_payment_commit(self) -> None:
+        rent_log = RentLog(
+            owner_id=self.owner.id,
+            unit_id=self.unit.id,
+            billing_month="2026-12",
+            due_date=date(2026, 12, 1),
+            paid_date=date(2026, 12, 2),
+            amount_due=Decimal("1000.00"),
+            amount_paid=Decimal("900.00"),
+            status="Partial",
+            delay_days=1,
+        )
+        self.db.add(rent_log)
+        self.db.commit()
+        committed = []
+        event.listen(self.db, "after_commit", lambda _session: committed.append(True))
+
+        def assert_committed_before_receipt(*_args, **_kwargs) -> str:
+            self.assertTrue(committed)
+            return "Sent"
+
+        with patch(
+            "main.send_payment_receipt",
+            side_effect=assert_committed_before_receipt,
+        ) as send_receipt:
+            result = record_rent_payment(
+                rent_log.id,
+                RentPaymentRequest(
+                    amount_received=Decimal("100.00"),
+                    paid_date=date(2026, 12, 3),
+                    payment_mode="UPI",
+                ),
+                self.owner,
+                self.db,
+            )
+
+        self.assertEqual(result.status, "Paid")
+        send_receipt.assert_called_once()
+
     def test_patch_can_clear_nullable_unit_and_expense_fields(self) -> None:
         self.unit.tenant_phone = "+919876543210"
         self.unit.tenant_email = "tenant-one@example.com"
@@ -461,6 +668,19 @@ class ReminderEngineTests(unittest.TestCase):
             self.db,
         )
 
+        with self.assertRaises(HTTPException) as raised:
+            vacate_tenant(
+                self.unit.id,
+                VacateSettlementRequest(
+                    move_in_date=date(2025, 1, 1),
+                    move_out_date=date(2026, 12, 1),
+                    deductions=Decimal("100.00"),
+                    deduction_reason="Repairs",
+                ),
+                self.owner,
+                self.db,
+            )
+        self.assertEqual(raised.exception.status_code, 409)
         self.assertEqual(archived.net_refunded, Decimal("400.00"))
         self.assertEqual(self.unit.status, "Vacant")
         self.assertIsNone(self.unit.tenant_name)

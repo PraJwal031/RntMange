@@ -37,9 +37,19 @@ export function formatDate(value, options = { day: "numeric", month: "short", ye
   return new Intl.DateTimeFormat(undefined, options).format(date);
 }
 
+export function currentDateInTimeZone() {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const part = (type) => parts.find((item) => item.type === type)?.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
 export function currentMonth() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  return currentDateInTimeZone().slice(0, 7);
 }
 
 export function shiftMonth(month, offset) {

@@ -29,7 +29,16 @@ TRIGGER_RECEIPT = "receipt"
 DELIVERY_SENT = "Sent"
 DELIVERY_PREVIEW = "Preview"
 DELIVERY_FAILED = "Failed"
+DELIVERY_SKIPPED = "Skipped"
 SCHEDULER_LOCK_ID = 5_910_872_263
+
+
+def today_in_timezone(
+    timezone_name: str = "Asia/Kolkata",
+    now: datetime | None = None,
+) -> date:
+    zone = ZoneInfo(timezone_name)
+    return (now or datetime.now(zone)).astimezone(zone).date()
 
 
 def format_inr(amount: Decimal | int | float) -> str:
@@ -395,7 +404,11 @@ def _record_and_send(
     if _already_notified(db, unit, billing_month, trigger_type, today, timezone_name):
         return None
     if not unit.tenant_email and not (unit.tenant_phone or unit.tenant_alt_phone):
-        return None
+        logger.warning(
+            "Reminder skipped for unit %s because tenant contact details are missing",
+            unit.id,
+        )
+        return DELIVERY_SKIPPED
 
     month_label = format_billing_month(billing_month)
     subject_prefix = (
@@ -443,7 +456,7 @@ def send_payment_receipt(db: Session, unit: PropertyUnit, rent_log: RentLog) -> 
 
     month_label = format_billing_month(rent_log.billing_month)
     paid_str = format_inr(rent_log.amount_paid)
-    paid_on = format_pretty_date(rent_log.paid_date or date.today())
+    paid_on = format_pretty_date(rent_log.paid_date or today_in_timezone())
     mode = rent_log.payment_mode or "Recorded Payment"
     tenant_name = unit.tenant_name or "Tenant"
     unit_label = f"{unit.property_name} · {unit.unit_name}"
@@ -527,7 +540,7 @@ def _ensure_current_month_rent_log(
         "due_date": due_date_for(year, month, unit.due_day),
         "amount_due": unit.monthly_rent,
         "amount_paid": Decimal("0"),
-        "status": "Pending",
+        "status": "Paid" if unit.monthly_rent == 0 else "Pending",
         "delay_days": 0,
     }
     dialect = db.get_bind().dialect.name
@@ -568,9 +581,8 @@ def run_reminder_check(
     today: date | None = None,
     timezone_name: str = "Asia/Kolkata",
     owner_id: int | None = None,
-) -> tuple[int, int, int, int]:
-    zone = ZoneInfo(timezone_name)
-    local_today = today or datetime.now(zone).date()
+) -> tuple[int, int, int, int, int]:
+    local_today = today or today_in_timezone(timezone_name)
     query = select(PropertyUnit).where(
         PropertyUnit.status == "Occupied",
         PropertyUnit.tenant_name.is_not(None),
@@ -581,6 +593,7 @@ def run_reminder_check(
     reminders_sent = 0
     reminders_previewed = 0
     reminders_failed = 0
+    reminders_skipped = 0
 
     for unit in units:
         rent_logs = db.scalars(
@@ -589,6 +602,9 @@ def run_reminder_check(
                 RentLog.unit_id == unit.id,
             )
         ).all()
+        for rent_log in rent_logs:
+            if rent_log.amount_due == 0 and rent_log.amount_paid == 0:
+                rent_log.status = "Paid"
         logs_by_month = {rent_log.billing_month: rent_log for rent_log in rent_logs}
         current_billing_month = local_today.strftime("%Y-%m")
         if current_billing_month not in logs_by_month:
@@ -653,6 +669,7 @@ def run_reminder_check(
                 reminders_sent += int(outcome == DELIVERY_SENT)
                 reminders_previewed += int(outcome == DELIVERY_PREVIEW)
                 reminders_failed += int(outcome == DELIVERY_FAILED)
+                reminders_skipped += int(outcome == DELIVERY_SKIPPED)
 
         for rent_log in rent_logs:
             if (
@@ -684,12 +701,22 @@ def run_reminder_check(
             reminders_sent += int(outcome == DELIVERY_SENT)
             reminders_previewed += int(outcome == DELIVERY_PREVIEW)
             reminders_failed += int(outcome == DELIVERY_FAILED)
+            reminders_skipped += int(outcome == DELIVERY_SKIPPED)
 
     db.commit()
-    return len(units), reminders_sent, reminders_previewed, reminders_failed
+    return (
+        len(units),
+        reminders_sent,
+        reminders_previewed,
+        reminders_failed,
+        reminders_skipped,
+    )
 
 
-def scheduled_reminder_check(timezone_name: str = "Asia/Kolkata") -> None:
+def run_locked_reminder_check(
+    timezone_name: str = "Asia/Kolkata",
+    owner_id: int | None = None,
+) -> tuple[int, int, int, int, int] | None:
     with engine.connect() as connection:
         acquired = connection.execute(
             text("SELECT pg_try_advisory_lock(:lock_id)"),
@@ -697,14 +724,23 @@ def scheduled_reminder_check(timezone_name: str = "Asia/Kolkata") -> None:
         ).scalar_one()
         connection.commit()
         if not acquired:
-            logger.info("Reminder job skipped; another application worker holds the lock")
-            return
+            return None
         try:
             with Session(bind=connection, autoflush=False, expire_on_commit=False) as db:
-                run_reminder_check(db, timezone_name=timezone_name)
+                return run_reminder_check(
+                    db,
+                    timezone_name=timezone_name,
+                    owner_id=owner_id,
+                )
         finally:
             connection.execute(
                 text("SELECT pg_advisory_unlock(:lock_id)"),
                 {"lock_id": SCHEDULER_LOCK_ID},
             )
             connection.commit()
+
+
+def scheduled_reminder_check(timezone_name: str = "Asia/Kolkata") -> None:
+    result = run_locked_reminder_check(timezone_name=timezone_name)
+    if result is None:
+        logger.info("Reminder job skipped; another application worker holds the lock")

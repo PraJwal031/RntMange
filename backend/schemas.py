@@ -153,6 +153,12 @@ class RentLogUpdate(BaseModel):
     notes: str | None = None
 
 
+class RentPaymentRequest(BaseModel):
+    amount_received: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    paid_date: date
+    payment_mode: PaymentMode
+
+
 class RentLogRead(ORMModel):
     id: int
     owner_id: int
@@ -244,3 +250,4 @@ class ReminderRunResult(BaseModel):
     reminders_sent: int
     reminders_previewed: int = 0
     reminders_failed: int = 0
+    reminders_skipped: int = 0

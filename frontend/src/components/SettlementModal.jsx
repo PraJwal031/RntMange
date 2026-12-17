@@ -1,16 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import { formatMoney } from "../utils";
+import { currentDateInTimeZone, formatMoney } from "../utils";
 import Modal, { FormField, ModalActions } from "./Modal";
 import { useToast } from "./Toast";
 
-function localToday() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-
 export default function SettlementModal({ open, unit, currency, onClose, onSaved }) {
-  const [form, setForm] = useState({ move_in_date: "", move_out_date: localToday(), deductions: "0", deduction_reason: "" });
+  const [form, setForm] = useState({ move_in_date: "", move_out_date: currentDateInTimeZone(), deductions: "0", deduction_reason: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const showToast = useToast();
@@ -22,7 +17,7 @@ export default function SettlementModal({ open, unit, currency, onClose, onSaved
 
   useEffect(() => {
     if (!open) return;
-    setForm({ move_in_date: "", move_out_date: localToday(), deductions: "0", deduction_reason: "" });
+    setForm({ move_in_date: "", move_out_date: currentDateInTimeZone(), deductions: "0", deduction_reason: "" });
     setError("");
   }, [open, unit?.id]);
 
