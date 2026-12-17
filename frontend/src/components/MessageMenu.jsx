@@ -90,7 +90,7 @@ export default function MessageMenu({ unit, log, month, currency }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[10px] font-bold text-slate-600 transition hover:border-indigo-200 hover:text-indigo-700"
+        className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-semibold text-slate-600 transition hover:border-indigo-200 hover:text-indigo-700"
       >
         {paid ? <ReceiptText size={13} /> : <Send size={13} />}
         <span>{paid ? "Receipt" : "Remind"}</span><ChevronDown size={12} />

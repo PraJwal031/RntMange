@@ -11,7 +11,7 @@ const STYLES = {
 
 export default function StatusPill({ status, children, className = "" }) {
   return (
-    <span className={classNames("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold", STYLES[status] || STYLES.Pending, className)}>
+    <span className={classNames("inline-flex min-h-6 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold", STYLES[status] || STYLES.Pending, className)}>
       {status === "Paid" && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
       {children || status}
     </span>

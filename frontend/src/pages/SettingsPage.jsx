@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CircleUserRound, Settings2 } from "lucide-react";
 import { api } from "../api";
 import { FormField, ModalActions } from "../components/Modal";
 import PageHeading from "../components/PageHeading";
@@ -39,10 +40,18 @@ export default function SettingsPage({ user, onUserUpdated }) {
     <>
       <PageHeading
         eyebrow="Workspace"
-        title="Settings"
-        description="Manage the account profile and currency used throughout your workspace."
+        title="Your settings"
+        description="Update your profile and choose how amounts are displayed across the workspace."
       />
       <section className="max-w-2xl rounded-2xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7">
+        <div className="mb-6 flex items-start gap-3 border-b border-slate-100 pb-5">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><CircleUserRound size={19} /></span>
+          <div>
+            <h2 className="font-display text-sm font-semibold text-slate-900">Account profile</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500">Your currency preference applies to rent, expenses, and settlements.</p>
+          </div>
+          <Settings2 size={16} className="ml-auto mt-1 text-slate-300" />
+        </div>
         <form onSubmit={submit}>
           <div className="grid gap-5 sm:grid-cols-2">
             <FormField
@@ -53,7 +62,7 @@ export default function SettingsPage({ user, onUserUpdated }) {
               value={fullName}
               onChange={(event) => setFullName(event.target.value)}
             />
-            <FormField label="Email address" type="email" value={user.email} disabled />
+            <FormField label="Email address" type="email" value={user.email} disabled className="[&_input]:bg-slate-50 [&_input]:text-slate-500" />
             <FormField
               as="select"
               label="Workspace currency"
@@ -76,7 +85,7 @@ export default function SettingsPage({ user, onUserUpdated }) {
             <button
               type="submit"
               disabled={busy || !fullName.trim()}
-              className="rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-11 rounded-xl bg-indigo-600 px-5 py-2.5 text-[13px] font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busy ? "Saving…" : "Save settings"}
             </button>

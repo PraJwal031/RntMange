@@ -141,24 +141,24 @@ export default function RemindersPage({ user }) {
   return (
     <>
       <PageHeading
-        eyebrow="Automation & Logs"
-        title="Logs & reminders, in sync."
-        description="Complete history of rent payment entries and automated reminder events across your portfolio."
+        eyebrow="Payment activity"
+        title="Rent & reminders"
+        description="Review rent history, payment status, and every automated reminder in one place."
         actions={<PrimaryButton icon={BellRing} onClick={runCheck} disabled={busy}>{busy ? "Checking…" : "Run reminder check"}</PrimaryButton>}
       />
 
       <section className="mb-6 grid gap-3 sm:grid-cols-[1.2fr_0.8fr]">
-        <div className="rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 to-white p-5 shadow-card sm:p-6">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card sm:p-6">
           <div className="flex items-start gap-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-indigo-600 shadow-sm"><Sparkles size={18} /></span>
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><Sparkles size={18} /></span>
             <div>
-              <p className="text-xs font-bold text-indigo-950">A thoughtful cadence, automatically.</p>
-              <p className="mt-1.5 max-w-xl text-[11px] leading-5 text-indigo-800/75">
+              <p className="text-sm font-semibold text-slate-900">A thoughtful cadence, automatically.</p>
+              <p className="mt-1.5 max-w-xl text-xs leading-5 text-slate-600">
                 The daily check looks for the first of the month, one day before rent is due, and every second overdue day. Units marked paused are excluded from all automatic reminders.
               </p>
             </div>
           </div>
-          <div className="mt-4 flex items-center gap-2 rounded-xl border border-indigo-100/80 bg-white/70 px-3 py-2.5 text-[10px] font-semibold text-indigo-700">
+          <div className="mt-4 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-600">
             <Clock3 size={14} /> Daily checks run at 9:00 AM Asia/Kolkata; a startup catch-up covers missed morning runs.
           </div>
         </div>
@@ -351,7 +351,7 @@ export default function RemindersPage({ user }) {
                       <p className="mt-1 text-[10px] font-medium text-slate-500">{unitMap[log.unit_id] || `Unit #${log.unit_id}`} · {log.channel}</p>
                       <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2.5 text-[11px] leading-5 text-slate-600">{delivery.message}</p>
                     </div>
-                    <span className={`mt-1 hidden h-6 items-center gap-1 rounded-full px-2 text-[9px] font-bold sm:inline-flex ${DELIVERY_STYLES[delivery.status]}`}>
+                    <span className={`mt-1 inline-flex h-6 items-center gap-1 rounded-full px-2 text-[10px] font-semibold ${DELIVERY_STYLES[delivery.status]}`}>
                       {delivery.status === "Sent" && <CheckCircle2 size={11} />}
                       {delivery.status}
                     </span>

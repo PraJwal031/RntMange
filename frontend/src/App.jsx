@@ -112,7 +112,7 @@ function AppRoutes() {
           <Route index element={<DashboardPage user={user} />} />
           <Route path="units" element={<UnitsPage user={user} />} />
           <Route path="expenses" element={<ExpensesPage user={user} />} />
-          <Route path="reminders" element={<RemindersPage />} />
+          <Route path="reminders" element={<RemindersPage user={user} />} />
           <Route path="past-tenants" element={<PastTenantsPage user={user} />} />
           <Route path="settings" element={<SettingsPage user={user} onUserUpdated={setUser} />} />
         </Route>

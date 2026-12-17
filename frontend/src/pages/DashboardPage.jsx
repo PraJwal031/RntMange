@@ -17,7 +17,7 @@ import {
   ShieldCheck,
   Wallet,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import MessageMenu from "../components/MessageMenu";
 import PageHeading, { PrimaryButton, SecondaryButton, EmptyState, ErrorState, LoadingState } from "../components/PageHeading";
@@ -25,7 +25,29 @@ import PaymentModal from "../components/PaymentModal";
 import SettlementModal from "../components/SettlementModal";
 import StatusPill from "../components/StatusPill";
 import { useToast } from "../components/Toast";
-import { currentMonth, delayReceiptLabel, dueDateForMonth, formatDate, formatMoney, monthOptions, rentStatus } from "../utils";
+import { currentDateInTimeZone, currentMonth, delayReceiptLabel, dueDateForMonth, formatDate, formatMoney, monthOptions, rentStatus } from "../utils";
+
+function effectiveDueDate(unit, log, month) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(log?.due_date || "")) return log.due_date;
+  const [year, monthNumber] = month.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  const dueDay = Math.min(Math.max(Number(unit.due_day) || 1, 1), lastDay);
+  return `${month}-${String(dueDay).padStart(2, "0")}`;
+}
+
+function daysFromToday(date, today) {
+  const dueTime = Date.parse(`${date}T00:00:00Z`);
+  const todayTime = Date.parse(`${today}T00:00:00Z`);
+  if (!Number.isFinite(dueTime) || !Number.isFinite(todayTime)) return null;
+  return Math.round((dueTime - todayTime) / 86400000);
+}
+
+function currentRentStatus(unit, log, month, today) {
+  const status = rentStatus(log);
+  if (status === "Paid") return status;
+  const dueDate = effectiveDueDate(unit, log, month);
+  return daysFromToday(dueDate, today) < 0 ? "Overdue" : status;
+}
 
 function KPI({ label, value, note, icon: Icon, tone }) {
   const toneStyles = {
@@ -63,8 +85,8 @@ function ReminderToggle({ paused, onClick, busy }) {
   );
 }
 
-function RentRow({ unit, log, month, currency, onPay, onSettle, onToggle, toggling }) {
-  const status = rentStatus(log);
+function RentRow({ unit, log, month, today, currency, onPay, onSettle, onToggle, toggling }) {
+  const status = currentRentStatus(unit, log, month, today);
   const due = Number(log?.amount_due ?? unit.monthly_rent);
   const paid = Number(log?.amount_paid || 0);
   return (
@@ -107,8 +129,8 @@ function RentRow({ unit, log, month, currency, onPay, onSettle, onToggle, toggli
   );
 }
 
-function MobileRentCard({ unit, log, month, currency, onPay, onSettle, onToggle, toggling }) {
-  const status = rentStatus(log);
+function MobileRentCard({ unit, log, month, today, currency, onPay, onSettle, onToggle, toggling }) {
+  const status = currentRentStatus(unit, log, month, today);
   const due = Number(log?.amount_due ?? unit.monthly_rent);
   return (
     <article className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
@@ -120,18 +142,23 @@ function MobileRentCard({ unit, log, month, currency, onPay, onSettle, onToggle,
         <StatusPill status={status} />
       </div>
       <div className="my-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 px-3 py-3">
-        <div><p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Rent due</p><p className="mt-1 text-sm font-bold tabular-nums text-slate-900">{formatMoney(due, currency)}</p></div>
-        <div><p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Ledger</p><p className="mt-1 truncate text-[10px] font-semibold text-slate-600">{status === "Paid" ? delayReceiptLabel(log) : status === "Partial" ? `${formatMoney(log.amount_paid, currency)} received` : `Due ${formatDate(log?.due_date || dueDateForMonth(month, unit.due_day), { day: "numeric", month: "short" })}`}</p></div>
+        <div className="min-w-0"><p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Rent due</p><p className="mt-1 truncate text-[13px] font-bold tabular-nums text-slate-900">{formatMoney(due, currency)}</p></div>
+        <div className="min-w-0"><p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Ledger</p><p className="mt-1 truncate text-[11px] font-semibold text-slate-600">{status === "Paid" ? delayReceiptLabel(log) : status === "Partial" ? `${formatMoney(log.amount_paid, currency)} received` : `Due ${formatDate(log?.due_date || dueDateForMonth(month, unit.due_day), { day: "numeric", month: "short" })}`}</p></div>
       </div>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[10px] font-medium text-slate-500">
+      <div className="rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-3">
           <ReminderToggle paused={unit.reminder_paused} onClick={() => onToggle(unit)} busy={toggling} />
-          Auto-reminders {unit.reminder_paused ? "paused" : "on"}
+          <div className="min-w-0">
+            <p className="truncate text-xs font-semibold text-slate-700">Automatic reminders</p>
+            <p className="mt-0.5 text-[11px] text-slate-500">{unit.reminder_paused ? "Paused for this unit" : "On for this unit"}</p>
+          </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          {status !== "Paid" && <button type="button" onClick={() => onPay(unit, log)} className="rounded-lg bg-indigo-50 px-2.5 py-2 text-[10px] font-bold text-indigo-700">Record</button>}
+      </div>
+      <div className="mt-3 flex min-w-0 items-center justify-end gap-2 border-t border-slate-100 pt-3">
+        <div className="flex min-w-0 items-center gap-2">
+          {status !== "Paid" && <button type="button" onClick={() => onPay(unit, log)} className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-lg bg-indigo-50 px-3 text-[11px] font-semibold text-indigo-700">Record</button>}
           <MessageMenu unit={unit} log={log} month={month} currency={currency} />
-          <button type="button" onClick={() => onSettle(unit)} aria-label="Vacate and settle" className="grid h-8 w-8 place-items-center rounded-lg border border-slate-200 text-slate-400"><ArrowDownRight size={14} /></button>
+          <button type="button" onClick={() => onSettle(unit)} aria-label="Vacate and settle" className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-slate-200 text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"><ArrowDownRight size={15} /></button>
         </div>
       </div>
     </article>
@@ -140,6 +167,7 @@ function MobileRentCard({ unit, log, month, currency, onPay, onSettle, onToggle,
 
 export default function DashboardPage({ user }) {
   const showToast = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [month, setMonth] = useState(currentMonth);
   const [data, setData] = useState({ units: [], logs: [], summary: null });
   const [loading, setLoading] = useState(true);
@@ -150,6 +178,8 @@ export default function DashboardPage({ user }) {
   const [settlementTarget, setSettlementTarget] = useState(null);
   const requestSequence = useRef(0);
   const currency = user.currency_code || "INR";
+  const requestedPaymentUnit = searchParams.get("payUnit");
+  const requestedMonth = searchParams.get("month");
 
   const load = useCallback(async (signal) => {
     const requestId = ++requestSequence.current;
@@ -182,9 +212,56 @@ export default function DashboardPage({ user }) {
     return () => controller.abort();
   }, [load]);
 
+  useEffect(() => {
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth || "") && requestedMonth !== month) {
+      setMonth(requestedMonth);
+    }
+  }, [requestedMonth, month]);
+
+  useEffect(() => {
+    if (!requestedPaymentUnit || loading || error) return;
+    const unit = data.units.find((item) => String(item.id) === requestedPaymentUnit && item.status === "Occupied");
+    if (unit) {
+      setPaymentTarget({ unit, log: data.logs.find((item) => item.unit_id === unit.id) || null });
+    } else {
+      showToast("That unit is no longer available in this workspace.", "error");
+    }
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete("payUnit");
+      next.delete("month");
+      return next;
+    }, { replace: true });
+  }, [data.units, data.logs, error, loading, requestedPaymentUnit, setSearchParams, showToast]);
+
   const activeUnits = useMemo(() => data.units.filter((unit) => unit.status === "Occupied"), [data.units]);
   const logsByUnit = useMemo(() => new Map(data.logs.map((log) => [log.unit_id, log])), [data.logs]);
   const occupiedUnitIds = useMemo(() => new Set(activeUnits.map((unit) => unit.id)), [activeUnits]);
+  const today = currentDateInTimeZone();
+  const attentionItems = useMemo(() => activeUnits.map((unit) => {
+    const log = logsByUnit.get(unit.id);
+    const dueDate = effectiveDueDate(unit, log, month);
+    const daysUntilDue = daysFromToday(dueDate, today);
+    const balance = Math.max(0, Number(log?.amount_due ?? unit.monthly_rent) - Number(log?.amount_paid || 0));
+    const overdue = balance > 0 && daysUntilDue !== null && daysUntilDue < 0;
+    const dueSoon = balance > 0 && daysUntilDue !== null && daysUntilDue >= 0 && daysUntilDue <= 5;
+    const missingContact = !unit.tenant_email && !unit.tenant_phone;
+    if (!overdue && !dueSoon && !missingContact) return null;
+    return {
+      unit,
+      log,
+      dueDate,
+      daysUntilDue,
+      balance,
+      overdue,
+      dueSoon,
+      missingContact,
+      priority: overdue ? 0 : missingContact ? 1 : 2,
+    };
+  }).filter(Boolean).sort((left, right) =>
+    left.priority - right.priority
+    || (left.daysUntilDue ?? Number.MAX_SAFE_INTEGER) - (right.daysUntilDue ?? Number.MAX_SAFE_INTEGER),
+  ).slice(0, 5), [activeUnits, logsByUnit, month, today]);
   const collectedForMonth = Number(data.summary?.collected_rent ?? data.logs
     .filter((log) => occupiedUnitIds.has(log.unit_id))
     .reduce((sum, log) => sum + Number(log.amount_paid || 0), 0));
@@ -238,9 +315,9 @@ export default function DashboardPage({ user }) {
   return (
     <>
       <PageHeading
-        eyebrow="Portfolio overview"
-        title="Good to see you."
-        description="A clear view of what’s collected, what’s coming up, and what needs your attention."
+        eyebrow="Monthly performance"
+        title="Portfolio overview"
+        description="Collections, upcoming rent, and the next actions for your properties."
         actions={
           <>
             <div className="flex items-center gap-1">
@@ -283,43 +360,93 @@ export default function DashboardPage({ user }) {
           <div className="pointer-events-none absolute -right-1 -top-11 h-44 w-44 rounded-full border border-white/[0.06]" />
           <div className="relative flex flex-col justify-between gap-7 sm:flex-row sm:items-end">
             <div>
-              <div className="mb-3 inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.17em] text-indigo-200"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Collection rhythm</div>
-              <p className="font-display text-[34px] font-bold tracking-[-0.065em] tabular-nums sm:text-[42px]">{Math.round(collectionRate)}<span className="text-2xl text-indigo-200">%</span></p>
-              <p className="mt-1 text-xs text-slate-400">of {formatMoney(expectedForMonth, currency)} expected rent collected in {month}</p>
+              <div className="mb-3 inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-200"><span className="h-1.5 w-1.5 rounded-full bg-emerald-300" /> Collection progress</div>
+              <p className="font-display text-[34px] font-bold tracking-[-0.065em] tabular-nums sm:text-[42px]">{data.summary ? Math.round(collectionRate) : "—"}{data.summary && <span className="text-2xl text-indigo-200">%</span>}</p>
+              <p className="mt-1 text-xs text-slate-400">{data.summary ? `of ${formatMoney(expectedForMonth, currency)} expected rent collected in ${month}` : loading ? "Loading monthly collection totals…" : "Collection totals are unavailable."}</p>
             </div>
             <div className="max-w-[240px] text-left sm:text-right">
-              <p className="text-sm font-semibold text-white">{paidCount} of {activeUnits.length} units settled</p>
-              <p className="mt-1.5 text-[11px] leading-5 text-slate-400">{activeUnits.length ? "Keep the rhythm going with timely, thoughtful reminders." : "Add your first occupied unit to see collection progress."}</p>
+              <p className="text-sm font-semibold text-white">{error && !data.units.length ? "Portfolio unavailable." : loading && !data.units.length ? "Loading portfolio…" : `${paidCount} of ${activeUnits.length} units settled`}</p>
+              <p className="mt-1.5 text-[11px] leading-5 text-slate-400">{error && !data.units.length ? "Retry to check active units and rent status." : loading && !data.units.length ? "Checking active units and rent status." : activeUnits.length ? "Keep the rhythm going with timely, thoughtful reminders." : "Add your first occupied unit to see collection progress."}</p>
             </div>
           </div>
           <div className="relative mt-6 h-2 overflow-hidden rounded-full bg-white/10">
-            <div className="h-full rounded-full bg-gradient-to-r from-indigo-400 to-emerald-300 transition-[width] duration-700" style={{ width: `${collectionRate}%` }} />
+            <div className="h-full rounded-full bg-emerald-300 transition-[width] duration-700" style={{ width: `${collectionRate}%` }} />
           </div>
           <div className="relative mt-2 flex items-center justify-between text-[9px] font-semibold text-slate-500">
-            <span>{formatMoney(collectedForMonth, currency)} collected</span><span>100% · {formatMoney(expectedForMonth, currency)}</span>
+            <span>{data.summary ? `${formatMoney(collectedForMonth, currency)} collected` : "Collection data pending"}</span><span>{data.summary ? `100% · ${formatMoney(expectedForMonth, currency)}` : " "}</span>
           </div>
         </div>
-        <div className="flex flex-col justify-between rounded-[24px] border border-indigo-100 bg-gradient-to-br from-indigo-50/80 to-white p-5 shadow-card sm:p-6">
+        <div className="flex flex-col justify-between rounded-[24px] border border-slate-200 bg-white p-5 shadow-card sm:p-6">
           <div className="flex items-start justify-between">
-            <span className="grid h-10 w-10 place-items-center rounded-xl bg-white text-indigo-600 shadow-sm"><ShieldCheck size={18} /></span>
-            <span className="rounded-full border border-indigo-100 bg-white/80 px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-indigo-600">Quietly automated</span>
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><ShieldCheck size={18} /></span>
+            <span className="rounded-full border border-emerald-100 bg-emerald-50/70 px-2.5 py-1 text-[10px] font-semibold text-emerald-800">Automation</span>
           </div>
           <div className="mt-5">
-            <h2 className="font-display text-base font-bold tracking-tight text-slate-900">Your next action, already clear.</h2>
-            <p className="mt-1.5 text-xs leading-5 text-slate-500">{activeUnits.length ? `${activeUnits.filter((unit) => unit.reminder_paused).length} unit${activeUnits.filter((unit) => unit.reminder_paused).length === 1 ? " has" : "s have"} reminders paused. Review the ledger to stay ahead.` : "Add your first unit and bring your property portfolio into focus."}</p>
+            <h2 className="font-display text-base font-semibold tracking-tight text-slate-900">Reminders are in view.</h2>
+            <p className="mt-1.5 text-sm leading-5 text-slate-500">{error && !data.units.length ? "Reminder settings are unavailable until the workspace loads." : loading && !data.units.length ? "Loading reminder settings…" : activeUnits.length ? `${activeUnits.filter((unit) => unit.reminder_paused).length} of ${activeUnits.length} occupied units have reminders paused.` : "Add your first occupied unit to set up rent tracking."}</p>
           </div>
-          <Link to="/units" className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 hover:text-indigo-900">Explore your units <ArrowRight size={14} /></Link>
+          {error && !data.units.length ? <span className="mt-4 min-h-10 text-sm text-slate-400">Waiting for connection</span> : loading && !data.units.length ? <span className="mt-4 min-h-10 text-sm text-slate-400">Loading…</span> : <Link to={activeUnits.length ? "/reminders" : "/units"} className="mt-4 inline-flex min-h-10 items-center gap-1.5 text-sm font-semibold text-emerald-800 hover:text-emerald-950">{activeUnits.length ? "Review reminders" : "Add a property"} <ArrowRight size={14} /></Link>}
         </div>
       </section>
 
-      {loading && !data.summary ? <LoadingState /> : (
+      <section aria-labelledby="attention-heading" className="mb-6 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-card">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:px-5">
+          <div>
+            <h2 id="attention-heading" className="font-display text-sm font-semibold text-slate-900">Needs attention</h2>
+            <p className="mt-1 text-xs text-slate-500">The few things worth acting on today.</p>
+          </div>
+          <Link to="/reminders" className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-50">
+            Rent activity <ArrowRight size={14} />
+          </Link>
+        </div>
+        {error && !data.units.length ? (
+          <div role="status" className="px-5 py-6 text-sm text-slate-500">Attention items will appear when your portfolio can be loaded.</div>
+        ) : loading && !data.units.length ? (
+          <div className="px-5 py-7 text-sm text-slate-500">Checking your portfolio…</div>
+        ) : attentionItems.length ? (
+          <div className="divide-y divide-slate-100">
+            {attentionItems.map((item) => (
+              <div key={item.unit.id} className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:px-5">
+                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-slate-50 text-slate-500"><Building2 size={17} /></div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate text-sm font-semibold text-slate-900">{item.unit.tenant_name || item.unit.unit_name}</p>
+                    {item.overdue && <StatusPill status="Overdue" />}
+                    {!item.overdue && item.dueSoon && <span className="inline-flex min-h-6 items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-semibold text-amber-700">{item.daysUntilDue === 0 ? "Due today" : `Due in ${item.daysUntilDue}d`}</span>}
+                    {item.missingContact && <span className="inline-flex min-h-6 items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-slate-600">Contact missing</span>}
+                  </div>
+                  <p className="mt-1 truncate text-xs text-slate-500">{item.unit.property_name} · {item.unit.unit_name}{item.balance > 0 ? ` · ${formatMoney(item.balance, currency)} outstanding` : " · Add tenant contact details"}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 sm:pl-3">
+                  {item.balance > 0 && (
+                    <button type="button" onClick={() => setPaymentTarget({ unit: item.unit, log: item.log })} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-ink px-3.5 text-xs font-semibold text-white transition hover:bg-slate-800">
+                      Record payment <ArrowRight size={14} />
+                    </button>
+                  )}
+                  {item.missingContact && <Link to={`/units?edit=${encodeURIComponent(item.unit.id)}`} className="inline-flex min-h-10 items-center justify-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50">{item.balance > 0 ? "Edit" : "Add contact"}</Link>}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="flex items-center gap-3 px-5 py-6">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><Check size={17} /></span>
+            <div>
+              <p className="text-sm font-semibold text-slate-800">{activeUnits.length ? "You’re all caught up" : "No occupied units yet"}</p>
+              <p className="mt-1 text-xs text-slate-500">{activeUnits.length ? "No overdue or soon-due rent, and tenant contact details are in place." : "Add a property to start tracking rent and tenant contacts."}</p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {loading && !data.summary ? <LoadingState /> : data.summary ? (
         <section className="mb-7 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <KPI label="Rent Collected" value={formatMoney(data.summary?.collected_rent, currency, true)} note={`Selected month · ${month}`} icon={Banknote} tone="emerald" />
           <KPI label="Pending Rent" value={formatMoney(data.summary?.pending_rent, currency, true)} note={`Selected month · ${month}`} icon={Clock3} tone="amber" />
           <KPI label="Total Advance Held" value={formatMoney(data.summary?.total_advance_held, currency, true)} note="Current tenant deposits" icon={Coins} tone="indigo" />
           <KPI label="Net Cash in Hand" value={formatMoney(data.summary?.net_cash_in_hand, currency, true)} note="Collected rent plus net transfers" icon={Wallet} tone="blue" />
         </section>
-      )}
+      ) : null}
 
       <section className="overflow-visible rounded-2xl border border-slate-200/80 bg-white shadow-card">
         <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
@@ -332,17 +459,19 @@ export default function DashboardPage({ user }) {
             <Link to="/units" className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-indigo-700"><Plus size={14} /> Add unit</Link>
           </div>
         </div>
-        {loading && !data.units.length ? <LoadingState label="Loading your rent ledger…" /> : activeUnits.length === 0 ? (
+        {error && !data.units.length ? (
+          <div role="status" className="px-5 py-6 text-sm text-slate-500">Your rent ledger is unavailable until the workspace data loads.</div>
+        ) : loading && !data.units.length ? <LoadingState label="Loading your rent ledger…" /> : activeUnits.length === 0 ? (
           <EmptyState icon={Building2} title="Your portfolio starts here" description="Add a property unit to track occupancy, rent, and automatic reminders in one place." action={<Link to="/units" className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white"><Plus size={14} /> Add your first unit</Link>} />
         ) : (
           <>
             <div className="space-y-3 p-3 md:hidden">
-              {activeUnits.map((unit) => <MobileRentCard key={unit.id} unit={unit} log={logsByUnit.get(unit.id)} month={month} currency={currency} onPay={(target, log) => setPaymentTarget({ unit: target, log })} onSettle={setSettlementTarget} onToggle={toggleReminders} toggling={togglingId === unit.id} />)}
+              {activeUnits.map((unit) => <MobileRentCard key={unit.id} unit={unit} log={logsByUnit.get(unit.id)} month={month} today={today} currency={currency} onPay={(target, log) => setPaymentTarget({ unit: target, log })} onSettle={setSettlementTarget} onToggle={toggleReminders} toggling={togglingId === unit.id} />)}
             </div>
             <div className="hidden overflow-x-auto md:block">
               <table className="w-full min-w-[820px] border-collapse text-left">
                 <thead><tr className="text-[9px] font-bold uppercase tracking-[0.13em] text-slate-400"><th className="py-3 pl-5 pr-3">Tenant / unit</th><th className="px-3 py-3">Rent & paid</th><th className="px-3 py-3">Status / receipt</th><th className="px-3 py-3">Auto-reminders</th><th className="py-3 pl-2 pr-5 text-right">Quick actions</th></tr></thead>
-                <tbody>{activeUnits.map((unit) => <RentRow key={unit.id} unit={unit} log={logsByUnit.get(unit.id)} month={month} currency={currency} onPay={(target, log) => setPaymentTarget({ unit: target, log })} onSettle={setSettlementTarget} onToggle={toggleReminders} toggling={togglingId === unit.id} />)}</tbody>
+                <tbody>{activeUnits.map((unit) => <RentRow key={unit.id} unit={unit} log={logsByUnit.get(unit.id)} month={month} today={today} currency={currency} onPay={(target, log) => setPaymentTarget({ unit: target, log })} onSettle={setSettlementTarget} onToggle={toggleReminders} toggling={togglingId === unit.id} />)}</tbody>
               </table>
             </div>
             <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-[10px] text-slate-400 sm:px-5">

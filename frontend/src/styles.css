@@ -4,8 +4,8 @@
 
 :root {
   font-family: "Inter", sans-serif;
-  color: #0f172a;
-  background: #f8fafc;
+  color: #13232f;
+  background: #f5f8f7;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -20,7 +20,7 @@
 
 html {
   min-width: 320px;
-  background: #f8fafc;
+  background: #f5f8f7;
   scroll-behavior: smooth;
 }
 
@@ -28,7 +28,7 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
-  background: #f8fafc;
+  background: #f5f8f7;
 }
 
 button,
@@ -43,13 +43,13 @@ a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 3px solid rgb(99 102 241 / 0.35);
+  outline: 3px solid rgb(8 125 104 / 0.38);
   outline-offset: 2px;
 }
 
 ::selection {
-  color: #312e81;
-  background: #e0e7ff;
+  color: #10473e;
+  background: #d6f5ea;
 }
 
 ::-webkit-scrollbar {
@@ -58,9 +58,9 @@ textarea:focus-visible {
 }
 
 ::-webkit-scrollbar-thumb {
-  border: 2px solid #f8fafc;
+  border: 2px solid #f5f8f7;
   border-radius: 999px;
-  background: #cbd5e1;
+  background: #c5d3d0;
 }
 
 .font-display {
@@ -73,4 +73,32 @@ textarea:focus-visible {
 
 .safe-bottom {
   padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
+}
+
+@layer utilities {
+  .text-\[9px\] {
+    font-size: 0.625rem;
+    line-height: 0.875rem;
+  }
+
+  .text-\[10px\] {
+    font-size: 0.6875rem;
+    line-height: 1rem;
+  }
+
+  .text-\[11px\] {
+    font-size: 0.75rem;
+    line-height: 1.125rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

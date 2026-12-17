@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, CircleDollarSign, Edit3, Plus, Search, Trash2, WalletCards } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import ExpenseModal from "../components/ExpenseModal";
 import PageHeading, { EmptyState, ErrorState, LoadingState, PrimaryButton, SecondaryButton } from "../components/PageHeading";
@@ -17,6 +18,7 @@ function TypeBadge({ type }) {
 }
 
 export default function ExpensesPage({ user }) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -41,6 +43,16 @@ export default function ExpensesPage({ user }) {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (searchParams.get("add") !== "1") return;
+    setModal({ open: true, entry: null });
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete("add");
+      return next;
+    }, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
   const filtered = useMemo(() => {

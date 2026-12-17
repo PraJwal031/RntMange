@@ -10,6 +10,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import PageHeading, { EmptyState, ErrorState, LoadingState, PrimaryButton, SecondaryButton } from "../components/PageHeading";
 import StatusPill from "../components/StatusPill";
@@ -80,6 +81,7 @@ function UnitCard({ unit, currency, onEdit, onToggle, onDelete, toggling }) {
 }
 
 export default function UnitsPage({ user }) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [units, setUnits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -101,6 +103,32 @@ export default function UnitsPage({ user }) {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (searchParams.get("add") === "1") {
+      setModal({ open: true, unit: null });
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        next.delete("add");
+        return next;
+      }, { replace: true });
+      return;
+    }
+
+    const editId = searchParams.get("edit");
+    if (!editId || loading || error) return;
+    const unit = units.find((item) => String(item.id) === editId);
+    if (unit) {
+      setModal({ open: true, unit });
+    } else {
+      showToast("That unit is no longer available in this workspace.", "error");
+    }
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete("edit");
+      return next;
+    }, { replace: true });
+  }, [error, loading, searchParams, setSearchParams, showToast, units]);
 
   const occupied = useMemo(() => units.filter((unit) => unit.status === "Occupied").length, [units]);
   const totalRent = useMemo(() => units.filter((unit) => unit.status === "Occupied").reduce((sum, unit) => sum + Number(unit.monthly_rent), 0), [units]);
